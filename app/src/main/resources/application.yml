@@ -1,0 +1,148 @@
+spring:
+  application:
+    name: obs-onboarding-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${ONBOARDING_DB_URL}
+    username: ${ONBOARDING_DB_USERNAME}
+    password: ${ONBOARDING_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  flyway:
+    schemas: onboarding
+    default-schema: onboarding
+  kafka:
+    bootstrap-servers: ${ONBOARDING_KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    properties:
+      ssl.protocol: TLSv1.3
+      ssl.enabled.protocols: TLSv1.3
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        max.block.ms: 5000
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+        linger.ms: 0
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+    listener:
+      ack-mode: manual
+      log-container-config: false
+  grpc:
+    server:
+      port: ${ONBOARDING_GRPC_PORT:9097}
+      max-inbound-message-size: 1MB
+      reflection:
+        enabled: false
+      ssl:
+        enabled: true
+        bundle: onboarding-server
+        client-auth: REQUIRE
+    client:
+      channels:
+        auth:
+          address: ${ONBOARDING_AUTH_ADDRESS:obs-auth-service:9090}
+          ssl: { enabled: true, bundle: onboarding-client }
+        profile:
+          address: ${ONBOARDING_PROFILE_ADDRESS:obs-user-profile-service:9093}
+          ssl: { enabled: true, bundle: onboarding-client }
+        corporate:
+          address: ${ONBOARDING_CORPORATE_ADDRESS:obs-corporate-service:9090}
+          ssl: { enabled: true, bundle: onboarding-client }
+        access:
+          address: ${ONBOARDING_ACCESS_ADDRESS:obs-corporate-access-service:9094}
+          ssl: { enabled: true, bundle: onboarding-client }
+  ssl:
+    bundle:
+      pem:
+        onboarding-server:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${ONBOARDING_TLS_CERTIFICATE}
+            private-key: ${ONBOARDING_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${ONBOARDING_TLS_CA}
+        onboarding-client:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${ONBOARDING_TLS_CERTIFICATE}
+            private-key: ${ONBOARDING_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${ONBOARDING_TLS_CA}
+server:
+  port: ${ONBOARDING_HTTP_PORT:8087}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+onboarding:
+  administrators: ${ONBOARDING_ADMINISTRATORS:}
+  receipt-key: ${ONBOARDING_RECEIPT_KEY}
+  opening:
+    enabled: ${ONBOARDING_OPENING_ENABLED:false}
+    encryption-key: ${ONBOARDING_OPENING_ENCRYPTION_KEY:}
+    session-lifetime: ${ONBOARDING_OPENING_SESSION_LIFETIME:2h}
+    otp-lifetime: ${ONBOARDING_OPENING_OTP_LIFETIME:5m}
+    otp-maximum-attempts: ${ONBOARDING_OPENING_OTP_MAXIMUM_ATTEMPTS:5}
+    maximum-document-bytes: ${ONBOARDING_OPENING_MAXIMUM_DOCUMENT_BYTES:5242880}
+    recovery:
+      poll-interval: ${ONBOARDING_OPENING_RECOVERY_POLL_INTERVAL:5s}
+      initial-delay: ${ONBOARDING_OPENING_RECOVERY_INITIAL_DELAY:10s}
+      concurrency: ${ONBOARDING_OPENING_RECOVERY_CONCURRENCY:2}
+    provider:
+      enabled: ${ONBOARDING_OPENING_PROVIDER_ENABLED:false}
+      endpoint: ${ONBOARDING_OPENING_PROVIDER_URL:}
+      ssl-bundle: opening-provider
+      timeout: ${ONBOARDING_OPENING_PROVIDER_TIMEOUT:10s}
+      max-response-bytes: ${ONBOARDING_OPENING_PROVIDER_MAX_RESPONSE_BYTES:33554432}
+  outbox:
+    enabled: ${ONBOARDING_OUTBOX_ENABLED:true}
+    topic: ${ONBOARDING_OUTBOX_TOPIC:obs.onboarding.events.v1}
+    poll-interval: ${ONBOARDING_OUTBOX_POLL_INTERVAL:1s}
+    batch-size: ${ONBOARDING_OUTBOX_BATCH_SIZE:50}
+    lease-duration: ${ONBOARDING_OUTBOX_LEASE_DURATION:40s}
+    publish-timeout: ${ONBOARDING_OUTBOX_PUBLISH_TIMEOUT:10s}
+    retry-delay: ${ONBOARDING_OUTBOX_RETRY_DELAY:1s}
+    max-retry-delay: ${ONBOARDING_OUTBOX_MAX_RETRY_DELAY:1m}
+  events:
+    consumer-enabled: ${ONBOARDING_EVENTS_CONSUMER_ENABLED:true}
+    consumer-group: ${ONBOARDING_EVENTS_CONSUMER_GROUP:obs-onboarding-projection-v1}
+obs:
+  audit:
+    schema: onboarding
+    relay-enabled: ${OBS_AUDIT_RELAY_ENABLED:true}
+    poll-interval-ms: ${OBS_AUDIT_POLL_INTERVAL_MS:1000}
+    batch-size: ${OBS_AUDIT_BATCH_SIZE:100}
+    publish-timeout-ms: ${OBS_AUDIT_PUBLISH_TIMEOUT_MS:10000}
+  messaging:
+    enabled: ${ONBOARDING_KAFKA_WORKFLOW_ENABLED:true}
+    service: onboarding
+    schema: onboarding
+    keys:
+      rules: ${RULE_ONBOARDING_KEY:}
+      corporate: ${CORPORATE_ONBOARDING_KEY:}
+      auth: ${AUTH_ONBOARDING_KEY:}
+      profile: ${PROFILE_ONBOARDING_KEY:}
+      access: ${ACCESS_ONBOARDING_KEY:}

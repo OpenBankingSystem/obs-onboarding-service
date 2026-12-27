@@ -1,0 +1,17 @@
+# Activate only after the bank adapter's contract and client credentials are configured.
+spring:
+  ssl:
+    bundle:
+      pem:
+        opening-provider:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${ONBOARDING_OPENING_PROVIDER_TLS_CERTIFICATE}
+            private-key: ${ONBOARDING_OPENING_PROVIDER_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${ONBOARDING_OPENING_PROVIDER_TLS_CA}
+onboarding:
+  opening:
+    provider:
+      enabled: ${ONBOARDING_OPENING_PROVIDER_ENABLED:true}

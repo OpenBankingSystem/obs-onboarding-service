@@ -1,0 +1,104 @@
+syntax = "proto3";
+package obs.onboarding.v1;
+option java_package = "ua.obs.onboarding.api.v1";
+option java_multiple_files = true;
+import "google/protobuf/timestamp.proto";
+import "obs/userprofile/v1/user_profile.proto";
+import "obs/access/v1/access.proto";
+import "obs/corporate/v1/client_registry.proto";
+
+// Trusted bank workflow only. The authenticated workload must authorize the
+// human actor and deliver activation secrets through an approved secure channel.
+// Kafka migration accepts approved company/employee snapshots and obtains policy
+// from a pinned Rules version. MFA enrollment remains a separate trusted workflow.
+service OnboardingService {
+  rpc BeginOnboarding(BeginOnboardingRequest) returns (Onboarding);
+  rpc ResumeOnboarding(ResumeOnboardingRequest) returns (Onboarding);
+  rpc GetOnboarding(GetOnboardingRequest) returns (Onboarding);
+  rpc BeginCompanyMigration(BeginCompanyMigrationRequest) returns (CompanyMigration);
+  rpc GetCompanyMigration(GetCompanyMigrationRequest) returns (CompanyMigration);
+}
+message BeginOnboardingRequest {
+  string idempotency_key = 1;
+  string legal_entity_id = 2;
+  string login_identifier = 3;
+  string source_system = 4;
+  string source_subject_id = 5;
+  obs.userprofile.v1.PersonalData personal = 6;
+  obs.userprofile.v1.UserSettings settings = 7;
+  obs.access.v1.MembershipPolicy membership_policy = 8;
+  // Kafka migration uses the pinned Rules decision, not caller-provided policy.
+  string rules_version = 9;
+  repeated string legacy_roles = 10;
+  repeated string legacy_permissions = 11;
+}
+message ResumeOnboardingRequest { string onboarding_id = 1; }
+message GetOnboardingRequest { string onboarding_id = 1; }
+message Onboarding {
+  string onboarding_id = 1;
+  string user_id = 2;
+  string profile_id = 3;
+  string legal_entity_id = 4;
+  OnboardingState state = 5;
+  OnboardingStep last_completed_step = 6;
+  // Only returned to the original authenticated caller after completion.
+  // Never log this message or embed this value in a URL. Auth consumes it once.
+  string activation_secret = 7;
+  google.protobuf.Timestamp activation_expires_at = 8;
+  // Stable diagnostic code only. No remote descriptions, credentials or PII.
+  string failure_reason = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+  string rules_version = 12;
+  string migration_classification = 13;
+  string pending_operation = 14;
+  // Bank-only correlation to its selected snapshot; omitted from public events.
+  string source_subject_id = 15;
+  string migration_id = 16;
+}
+// Bank-authorized snapshot of exactly the employees selected for migration.
+// Supply an existing company ID OR approved details to register/activate it.
+// The entire snapshot and first command are committed before returning RUNNING.
+message BeginCompanyMigrationRequest {
+  string idempotency_key = 1;
+  string source_system = 2;
+  string legal_entity_id = 3;
+  obs.corporate.v1.ClientDetails company_details = 4;
+  string rules_version = 5;
+  repeated MigrationEmployee employees = 6;
+}
+message MigrationEmployee {
+  string source_subject_id = 1;
+  string login_identifier = 2;
+  obs.userprofile.v1.PersonalData personal = 3;
+  obs.userprofile.v1.UserSettings settings = 4;
+  repeated string legacy_roles = 5;
+  repeated string legacy_permissions = 6;
+}
+message GetCompanyMigrationRequest { string migration_id = 1; }
+message CompanyMigration {
+  string migration_id = 1;
+  string legal_entity_id = 2;
+  OnboardingState state = 3;
+  repeated Onboarding employees = 4;
+  string failure_reason = 5;
+  string rules_version = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+}
+enum OnboardingState {
+  ONBOARDING_STATE_UNSPECIFIED = 0;
+  ONBOARDING_STATE_PENDING = 1;
+  ONBOARDING_STATE_RUNNING = 2;
+  ONBOARDING_STATE_RETRYABLE_FAILURE = 3;
+  ONBOARDING_STATE_REJECTED = 4;
+  ONBOARDING_STATE_COMPLETED = 5;
+}
+enum OnboardingStep {
+  ONBOARDING_STEP_UNSPECIFIED = 0;
+  ONBOARDING_STEP_IDENTITY_PROVISIONED = 1;
+  ONBOARDING_STEP_PROFILE_CREATED = 2;
+  ONBOARDING_STEP_COMPANY_VALIDATED = 3;
+  ONBOARDING_STEP_MEMBERSHIP_GRANTED = 4;
+  ONBOARDING_STEP_ACTIVATION_ISSUED = 5;
+}

@@ -1,0 +1,37 @@
+syntax = "proto3";
+package obs.onboarding.v1;
+option java_package = "ua.obs.onboarding.api.v1";
+option java_multiple_files = true;
+import "google/protobuf/timestamp.proto";
+import "obs/onboarding/v1/onboarding.proto";
+
+// Versioned lifecycle snapshot published as protobuf JSON to Kafka.
+// The Kafka key is onboarding_id. Delivery is at least once: consumers must
+// deduplicate event_id durably and apply only increasing event_sequence values.
+// No personal data, login, bank source reference, caller or activation secret
+// may be added to this contract. IDs are opaque references, not credentials.
+message OnboardingEvent {
+  int32 schema_version = 1;
+  string event_id = 2;
+  string onboarding_id = 3;
+  int64 event_sequence = 4;
+  OnboardingEventType event_type = 5;
+  OnboardingState state = 6;
+  OnboardingStep last_completed_step = 7;
+  string legal_entity_id = 8;
+  string user_id = 9;
+  // Access membership profile, not the personal User Profile record.
+  string profile_id = 10;
+  string failure_reason = 11;
+  google.protobuf.Timestamp occurred_at = 12;
+}
+
+enum OnboardingEventType {
+  ONBOARDING_EVENT_TYPE_UNSPECIFIED = 0;
+  ONBOARDING_EVENT_TYPE_CREATED = 1;
+  ONBOARDING_EVENT_TYPE_RUNNING = 2;
+  ONBOARDING_EVENT_TYPE_STEP_COMPLETED = 3;
+  ONBOARDING_EVENT_TYPE_COMPLETED = 4;
+  ONBOARDING_EVENT_TYPE_RETRYABLE_FAILURE = 5;
+  ONBOARDING_EVENT_TYPE_REJECTED = 6;
+}
