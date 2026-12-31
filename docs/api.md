@@ -91,7 +91,8 @@ operator correction. `pendingOperation`, inbox/outbox attempts and backlog age
 expose where progress stopped.
 
 An activation response is sealed in Onboarding with AES-GCM, bound to workflow
-and caller. Only the original caller receives the secret after completion. Reads
+and caller. Only the original caller receives the secret after completion, and
+`DeliverActivation` sends it to the customer's phone without returning it. Reads
 are audited; Auth consumes the secret once. If the reply arrives after expiry,
 its receipt is still retained, but GET returns an empty secret with
 `ACTIVATION_EXPIRED`. The bank must issue a fresh grant through Auth's authorized

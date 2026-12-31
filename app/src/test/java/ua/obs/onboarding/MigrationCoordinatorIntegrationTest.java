@@ -116,7 +116,8 @@ class MigrationCoordinatorIntegrationTest {
         coordinator = new MigrationCoordinator(jdbc, workflows, messaging, envelopes, transactions, receipts, ids, clock, centralAudit);
         remote = mock(DependencyGateway.class);
         var beans = new StaticListableBeanFactory(); beans.addBean("migration", coordinator);
-        api = new OnboardingWorkflow(workflows, remote, receipts, ids, clock, beans.getBeanProvider(MigrationCoordinator.class));
+        api = new OnboardingWorkflow(workflows, remote, receipts, ids, clock, beans.getBeanProvider(MigrationCoordinator.class),
+                beans.getBeanProvider(ua.obs.onboarding.opening.OpeningProvider.class));
     }
 
     @Test void selectedOwnerRegularLegalAndAccountantCompleteWithExactPoliciesAndBoundReceipts() throws Exception {

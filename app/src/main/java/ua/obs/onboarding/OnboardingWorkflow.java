@@ -8,6 +8,8 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import ua.obs.onboarding.opening.OpeningException;
+import ua.obs.onboarding.opening.OpeningProvider;
 import ua.obs.onboarding.api.v1.*;
 
 /** Durable saga: replay fixed per-step commands after failures or process restarts. */
@@ -19,17 +21,19 @@ final class OnboardingWorkflow {
     private final UuidV7Generator ids;
     private final Clock clock;
     private final MigrationCoordinator migration;
+    private final OpeningProvider messages;
     OnboardingWorkflow(WorkflowStore store,DependencyGateway remote,ReceiptCodec receipts,UuidV7Generator ids,Clock clock) {
-        this(store,remote,receipts,ids,clock,(MigrationCoordinator)null);
+        this(store,remote,receipts,ids,clock,(MigrationCoordinator)null,null);
     }
     @org.springframework.beans.factory.annotation.Autowired
     OnboardingWorkflow(WorkflowStore store,DependencyGateway remote,ReceiptCodec receipts,UuidV7Generator ids,Clock clock,
-            org.springframework.beans.factory.ObjectProvider<MigrationCoordinator> migration) {
-        this(store,remote,receipts,ids,clock,migration.getIfAvailable());
+            org.springframework.beans.factory.ObjectProvider<MigrationCoordinator> migration,
+            org.springframework.beans.factory.ObjectProvider<OpeningProvider> messages) {
+        this(store,remote,receipts,ids,clock,migration.getIfAvailable(),messages.getIfAvailable());
     }
-    private OnboardingWorkflow(WorkflowStore store,DependencyGateway remote,ReceiptCodec receipts,UuidV7Generator ids,Clock clock,MigrationCoordinator migration) {
+    private OnboardingWorkflow(WorkflowStore store,DependencyGateway remote,ReceiptCodec receipts,UuidV7Generator ids,Clock clock,MigrationCoordinator migration,OpeningProvider messages) {
         this.store=store;this.remote=remote;this.receipts=receipts;this.ids=ids;this.clock=clock;
-        this.migration=migration;
+        this.migration=migration;this.messages=messages;
     }
     Onboarding begin(String caller,BeginOnboardingRequest incoming) {
         caller=InputValidation.text(caller,512);
@@ -46,6 +50,28 @@ final class OnboardingWorkflow {
     Onboarding get(String caller,String id) {
         caller=InputValidation.text(caller,512);
         return response(store.owned(caller,InputValidation.identifier(id)));
+    }
+    /** The phone comes from the approved snapshot, so whoever asks for delivery cannot redirect it. */
+    DeliverActivationResponse deliverActivation(String caller,DeliverActivationRequest incoming) {
+        caller=InputValidation.text(caller,512);
+        if(!incoming.getIdempotencyKey().matches("[A-Za-z0-9._:-]{1,128}"))throw Errors.invalid();
+        var row=store.owned(caller,InputValidation.identifier(incoming.getOnboardingId()));
+        if(!row.state().equals("COMPLETED"))throw Errors.failure(io.grpc.Status.FAILED_PRECONDITION,"ONBOARDING_NOT_COMPLETED");
+        if(!clock.instant().isBefore(row.activationExpires()))throw Errors.failure(io.grpc.Status.FAILED_PRECONDITION,"ACTIVATION_EXPIRED");
+        BeginOnboardingRequest request;
+        try { request=BeginOnboardingRequest.parseFrom(row.request()); }
+        catch (InvalidProtocolBufferException ex) { throw new IllegalStateException("Invalid persisted onboarding request"); }
+        String phone=request.getPersonal().getPhoneNum();
+        if(phone.isEmpty())throw Errors.failure(io.grpc.Status.FAILED_PRECONDITION,"PHONE_REQUIRED");
+        if(messages==null)throw Errors.failure(io.grpc.Status.FAILED_PRECONDITION,"ACTIVATION_DELIVERY_NOT_CONFIGURED");
+        var receipt=receipts.open(row.id(),row.caller(),row.encryptedReceipt());
+        store.receiptRead(row);
+        try {
+            messages.deliverActivation("activation:"+row.id()+":"+fingerprint(incoming),new OpeningProvider.ActivationInvitation(
+                    row.id(),phone,request.getLoginIdentifier(),receipt.getActivationSecret(),row.activationExpires()));
+        } catch (OpeningException failure) { throw Errors.failure(io.grpc.Status.UNAVAILABLE,"ACTIVATION_DELIVERY_UNAVAILABLE"); }
+        store.activationDelivered(row);
+        return DeliverActivationResponse.newBuilder().setMaskedPhone("\u2022\u2022\u2022"+phone.substring(phone.length()-4)).build();
     }
     CompanyMigration beginBatch(String caller,BeginCompanyMigrationRequest request) {
         if(migration==null)throw Errors.failure(io.grpc.Status.FAILED_PRECONDITION,"KAFKA_MIGRATION_REQUIRED");
@@ -124,7 +150,7 @@ final class OnboardingWorkflow {
         }
         return result.build();
     }
-    private static String fingerprint(BeginOnboardingRequest request) {
+    private static String fingerprint(com.google.protobuf.MessageLite request) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(request.toByteArray())); }
         catch (NoSuchAlgorithmException ex) { throw new IllegalStateException("SHA-256 unavailable"); }
     }

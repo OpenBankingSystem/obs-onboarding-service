@@ -1,3 +1,9 @@
+# Workload certificate for Kafka. KafkaTransportPolicy in obs-tls refuses a plaintext broker outside dev, test and local.
+kafka:
+  identity:
+    certificate: ${ONBOARDING_TLS_CERTIFICATE:}
+    private-key: ${ONBOARDING_TLS_PRIVATE_KEY:}
+    ca: ${ONBOARDING_TLS_CA:}
 spring:
   application:
     name: obs-onboarding-service
@@ -19,6 +25,7 @@ spring:
     properties:
       ssl.protocol: TLSv1.3
       ssl.enabled.protocols: TLSv1.3
+      security.protocol: ${ONBOARDING_KAFKA_SECURITY_PROTOCOL:${kafka.transport.default-protocol}}
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -98,6 +105,9 @@ management:
         readiness:
           include: readinessState,db
 onboarding:
+  network:
+    # The gateway in front of this service; it passes the applicant's address in X-Forwarded-For.
+    trusted-proxy-cidrs: ${ONBOARDING_TRUSTED_PROXY_CIDRS:}
   administrators: ${ONBOARDING_ADMINISTRATORS:}
   receipt-key: ${ONBOARDING_RECEIPT_KEY}
   opening:
@@ -107,6 +117,12 @@ onboarding:
     otp-lifetime: ${ONBOARDING_OPENING_OTP_LIFETIME:5m}
     otp-maximum-attempts: ${ONBOARDING_OPENING_OTP_MAXIMUM_ATTEMPTS:5}
     maximum-document-bytes: ${ONBOARDING_OPENING_MAXIMUM_DOCUMENT_BYTES:5242880}
+    # Codes per hour and day: from one client address, and for the whole bank as a cap on cost.
+    sms:
+      address-per-hour: ${ONBOARDING_OPENING_SMS_ADDRESS_PER_HOUR:10}
+      address-per-day: ${ONBOARDING_OPENING_SMS_ADDRESS_PER_DAY:30}
+      total-per-hour: ${ONBOARDING_OPENING_SMS_TOTAL_PER_HOUR:200}
+      total-per-day: ${ONBOARDING_OPENING_SMS_TOTAL_PER_DAY:1000}
     recovery:
       poll-interval: ${ONBOARDING_OPENING_RECOVERY_POLL_INTERVAL:5s}
       initial-delay: ${ONBOARDING_OPENING_RECOVERY_INITIAL_DELAY:10s}

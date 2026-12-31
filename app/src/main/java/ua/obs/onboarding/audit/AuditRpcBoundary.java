@@ -60,5 +60,6 @@ public class AuditRpcBoundary implements ServerInterceptor {
     private static final Map<String,Descriptor> METHODS = Map.ofEntries(
         Map.entry("obs.onboarding.v1.OnboardingService/BeginOnboarding",new Descriptor("ONBOARDING_CREATED","CREATE","ONBOARDING")),
         Map.entry("obs.onboarding.v1.OnboardingService/ResumeOnboarding",new Descriptor("ONBOARDING_RESUMED","UPDATE","ONBOARDING")),
+        Map.entry("obs.onboarding.v1.OnboardingService/DeliverActivation",new Descriptor("ACTIVATION_DELIVERED","CREATE","ONBOARDING")),
         Map.entry("obs.onboarding.v1.OnboardingService/BeginCompanyMigration",new Descriptor("COMPANY_MIGRATION_CREATED","CREATE","COMPANY_MIGRATION")));
 }

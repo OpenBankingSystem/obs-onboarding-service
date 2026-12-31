@@ -1,5 +1,7 @@
 package ua.obs.onboarding.opening;
 
+import jakarta.servlet.http.HttpServletRequest;
+import ua.obs.onboarding.network.ClientIpResolver;
 import java.util.Base64;
 import java.util.UUID;
 import org.springframework.http.HttpHeaders;
@@ -14,9 +16,10 @@ import ua.obs.onboarding.opening.OpeningProvider.Operation;
 @RequestMapping("/api/public/v1/account-opening")
 public class OpeningController {
     private final OpeningService service;
-    public OpeningController(OpeningService service) { this.service=service; }
+    private final ClientIpResolver addresses;
+    public OpeningController(OpeningService service,ClientIpResolver addresses) { this.service=service; this.addresses=addresses; }
     @GetMapping("/catalog") public Catalog catalog() { return service.catalog(); }
-    @PostMapping("/sessions") public SessionResponse start(@RequestBody StartSession input,@RequestHeader(value="Idempotency-Key",required=false) String key) { return service.start(input,key); }
+    @PostMapping("/sessions") public SessionResponse start(@RequestBody StartSession input,@RequestHeader(value="Idempotency-Key",required=false) String key,HttpServletRequest request) { return service.start(input,key,addresses.resolve(request)); }
     @PostMapping("/sessions/verify") public SessionResponse verify(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody VerifySession input,@RequestHeader(value="Idempotency-Key",required=false) String key) { return service.verify(token(auth),input,key); }
     @GetMapping("/application") public ApplicationView application(@RequestHeader(value="Authorization",required=false) String auth) { return service.get(token(auth)); }
     @PutMapping("/application/selection") public ApplicationView selection(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody ChangeSelection input,@RequestHeader(value="Idempotency-Key",required=false) String key) { return service.selection(token(auth),input,key); }

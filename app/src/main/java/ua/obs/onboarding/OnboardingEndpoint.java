@@ -22,6 +22,9 @@ final class OnboardingEndpoint extends OnboardingServiceGrpc.OnboardingServiceIm
     @Override public void getOnboarding(GetOnboardingRequest request,StreamObserver<Onboarding> observer) {
         execute(observer,() -> workflow.get(WorkloadAuthorizationInterceptor.CALLER.get(),request.getOnboardingId()));
     }
+    @Override public void deliverActivation(DeliverActivationRequest request,StreamObserver<DeliverActivationResponse> observer) {
+        executeMutation(observer,"ACTIVATION_DELIVERED","CREATE","ONBOARDING",safeId(request.getOnboardingId()),() -> workflow.deliverActivation(WorkloadAuthorizationInterceptor.CALLER.get(),request));
+    }
     @Override public void beginCompanyMigration(BeginCompanyMigrationRequest request,StreamObserver<CompanyMigration> observer) {
         executeMutation(observer,"COMPANY_MIGRATION_CREATED","CREATE","COMPANY_MIGRATION",null,()->workflow.beginBatch(WorkloadAuthorizationInterceptor.CALLER.get(),request));
     }

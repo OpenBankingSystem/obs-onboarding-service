@@ -38,10 +38,10 @@ public class OpeningService {
         OpeningException.require(bank.currencies().stream().allMatch(c->c!=null&&c.matches("[A-Z]{3}")),"INVALID_BANK_CATALOG");
         return new Catalog(List.copyOf(bank.tariffs()),List.copyOf(bank.currencies()),true,properties.maximumDocumentBytes(),properties.otpMaximumAttempts(),(int)properties.otpLifetime().toSeconds(),bank.consentVersion(),List.copyOf(bank.requiredDocumentTypes()));
     }
-    public SessionResponse start(StartSession input,String key) {
+    public SessionResponse start(StartSession input,String key,String clientIp) {
         key(key); OpeningException.require(input!=null,"SESSION_INPUT_REQUIRED"); OpeningRules.phone(input.phone());
         OpeningException.require(input.edrpou()!=null&&input.edrpou().matches("[0-9]{8}"),"INVALID_EDRPOU"); provider();
-        OpeningStore.Issued issued=store.createSession(input,key);
+        OpeningStore.Issued issued=store.createSession(input,key,clientIp);
         var reserved=store.reserve(issued.token(),0,"send-otp:"+key,Operation.SEND_OTP,null);
         var completion=execute(issued.token(),reserved);
         return new SessionResponse(issued.token(),issued.expiresAt(),completion.application());

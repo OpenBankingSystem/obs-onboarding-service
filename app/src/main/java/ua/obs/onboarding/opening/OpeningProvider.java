@@ -25,7 +25,16 @@ public interface OpeningProvider {
             String corporateId, List<Account> accounts, String reasonCode) {
         @Override public String toString() { return "OpeningProviderResult[id=" + requestId + ",status=" + status + "]"; }
     }
+    /** Sent to the customer only. Never log it or show it to bank staff. */
+    record ActivationInvitation(UUID onboardingId, String phone, String loginIdentifier, String activationSecret, Instant expiresAt) {
+        @Override public String toString() { return "ActivationInvitation[id=" + onboardingId + "]"; }
+    }
+    record InvitationReceipt(UUID onboardingId, boolean accepted) { }
     boolean configured();
     Catalog catalog();
     ProviderResult execute(OperationRequest request);
+    /** Returns only after the bank's messaging system has accepted the message for this phone. */
+    default InvitationReceipt deliverActivation(String idempotencyKey, ActivationInvitation invitation) {
+        throw new OpeningException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "ACTIVATION_DELIVERY_NOT_CONFIGURED");
+    }
 }

@@ -69,6 +69,18 @@ public final class HttpOpeningProvider implements OpeningProvider {
         return exchange(request, ProviderResult.class);
     }
 
+    @Override public InvitationReceipt deliverActivation(String idempotencyKey, ActivationInvitation invitation) {
+        HttpRequest request = HttpRequest.newBuilder(endpoint.resolve("activation-invitations"))
+                .timeout(timeout).header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("Idempotency-Key", idempotencyKey)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(invitation))).build();
+        InvitationReceipt receipt = exchange(request, InvitationReceipt.class);
+        if (!invitation.onboardingId().equals(receipt.onboardingId()) || !receipt.accepted())
+            throw failure("OPENING_PROVIDER_RESPONSE_INVALID");
+        return receipt;
+    }
+
     private <T> T exchange(HttpRequest request, Class<T> responseType) {
         CompletableFuture<HttpResponse<byte[]>> pending = client.sendAsync(request,
                 information -> new LimitedBodySubscriber(maximumResponse));

@@ -110,13 +110,12 @@ workflow under the workflow key and use a stable consumer group across replicas
 and restarts. Changing the topic, key strategy, partition count or consumer group
 requires planning for ordering and replay.
 
-Use deployment-managed Kafka TLS/SASL credentials and topic/group ACLs. Set
-standard Spring Kafka connection properties through the deployment's protected
-configuration, such as `spring.kafka.properties.security.protocol` and the
-appropriate `spring.kafka.properties.ssl.*` / `spring.kafka.properties.sasl.*`
-settings. The producer needs topic write access; the listener needs topic read
-and consumer group access. Workload mTLS for gRPC does not configure Kafka
-authentication. See [configuration](configuration.md) for the service settings.
+Kafka uses TLS with the workload certificate `ONBOARDING_TLS_*` by default. The
+service refuses a plaintext broker outside the `dev`, `test` and `local`
+profiles; see [the shared policy](../../obs-tls/README.md#kafka). Topic and group
+access is listed in `obs-infrastructure/kafka/topics.json`. For SASL set
+`ONBOARDING_KAFKA_SECURITY_PROTOCOL=SASL_SSL` and the `spring.kafka.properties.sasl.*`
+settings through the deployment's protected configuration. See [configuration](configuration.md) for the service settings.
 
 Database readiness is independent of Kafka connectivity. Broker outages leave
 events durable in the outbox while accepted Kafka workflows wait safely in the database. Legacy gRPC workflows can continue. Monitor pending

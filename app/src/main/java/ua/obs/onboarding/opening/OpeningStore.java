@@ -1,5 +1,8 @@
 package ua.obs.onboarding.opening;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ua.obs.onboarding.network.ClientIpResolver;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -34,12 +37,15 @@ public class OpeningStore {
     private final OpeningProperties properties;
     private final AuditTrail audit;
     private final Clock clock;
+    private final OpeningSmsLimits sms;
+    private static final Logger LOG = LoggerFactory.getLogger(OpeningStore.class);
     public OpeningStore(JdbcClient jdbc, PlatformTransactionManager manager, OpeningCrypto crypto,
-            OpeningProperties properties, AuditTrail audit, Clock clock) {
+            OpeningProperties properties, AuditTrail audit, Clock clock, OpeningSmsLimits sms) {
+        this.sms=sms;
         this.jdbc=jdbc; this.crypto=crypto; this.properties=properties; this.audit=audit; this.clock=clock;
         tx=new TransactionTemplate(manager); tx.setTimeout(5);
     }
-    Issued createSession(StartSession input, String key) {
+    Issued createSession(StartSession input, String key, String clientIp) {
         String applicant=crypto.index("applicant:"+input.phone()+":"+input.edrpou());
         String keyHash=crypto.index("session-key:"+key), fingerprint=crypto.index("request-fingerprint:"+crypto.fingerprint(input));
         return tx.execute(status -> {
@@ -56,7 +62,11 @@ public class OpeningStore {
                 if (old.verified() || old.revoked() || !old.expires().isAfter(clock.instant())) throw OpeningException.conflict("SESSION_CHALLENGE_FINISHED");
                 return issued;
             }
-            rateLimit(crypto.index(input.phone()),60,3); rateLimit(crypto.index(input.phone()),3600,10); rateLimit(crypto.index(input.phone()),86400,30);
+            String phone=crypto.index(input.phone()), address=crypto.index("sms-address:"+ClientIpResolver.rateSubject(clientIp)), total=crypto.index("sms-total");
+            // Always in this order, so that parallel requests cannot wait for each other in a circle.
+            rateLimit(phone,60,3,"OTP_RATE_LIMITED"); rateLimit(phone,3600,5,"OTP_RATE_LIMITED"); rateLimit(phone,86400,10,"OTP_RATE_LIMITED");
+            rateLimit(address,3600,sms.addressPerHour(),"SMS_SENDER_LIMITED"); rateLimit(address,86400,sms.addressPerDay(),"SMS_SENDER_LIMITED");
+            rateLimit(total,3600,sms.totalPerHour(),"SMS_TOTAL_LIMITED"); rateLimit(total,86400,sms.totalPerDay(),"SMS_TOTAL_LIMITED");
             App app=jdbc.sql("SELECT * FROM onboarding.opening_applications WHERE applicant_index=:idx FOR UPDATE").param("idx",applicant)
                 .query(OpeningStore::app).optional().orElse(null);
             if (app == null) {
@@ -82,7 +92,8 @@ public class OpeningStore {
             return issued;
         });
     }
-    private void rateLimit(String phone,int seconds,int limit) {
+    /** A refusal rolls the count back, so it stays at the limit until the window ends. */
+    private void rateLimit(String subject,int seconds,int limit,String code) {
         Integer attempts=jdbc.sql("""
             INSERT INTO onboarding.opening_phone_limits(phone_index,window_seconds,window_start,attempts)
             VALUES (:phone,:seconds,clock_timestamp(),1)
@@ -92,8 +103,12 @@ public class OpeningStore {
               window_start=CASE WHEN onboarding.opening_phone_limits.window_start+(:seconds * interval '1 second')<=clock_timestamp()
                 THEN clock_timestamp() ELSE onboarding.opening_phone_limits.window_start END
             RETURNING attempts
-            """).param("phone",phone).param("seconds",seconds).query(Integer.class).single();
-        if (attempts>limit) throw new OpeningException(HttpStatus.TOO_MANY_REQUESTS,"OTP_RATE_LIMITED");
+            """).param("phone",subject).param("seconds",seconds).query(Integer.class).single();
+        if (attempts>limit) {
+            // The bank should look at this one: either a campaign needs higher limits or somebody is abusing the form.
+            if (code.equals("SMS_TOTAL_LIMITED")) LOG.error("Account opening reached its total SMS limit: {} in {} seconds",limit,seconds);
+            throw new OpeningException(HttpStatus.TOO_MANY_REQUESTS,code);
+        }
     }
     Auth auth(String token, boolean verified) { return auth(token,verified,false); }
     private Auth auth(String token,boolean verified,boolean lock) {

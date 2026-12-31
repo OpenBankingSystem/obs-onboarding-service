@@ -58,6 +58,7 @@ requestId та ключі; кількість паралельних викли�
 | `ONBOARDING_OPENING_PROVIDER_TLS_CERTIFICATE` | PEM клієнтського сертифіката Onboarding |
 | `ONBOARDING_OPENING_PROVIDER_TLS_PRIVATE_KEY` | PEM приватного ключа клієнта |
 | `ONBOARDING_OPENING_PROVIDER_TLS_CA` | PEM довіреного CA адаптера |
+| `ONBOARDING_TRUSTED_PROXY_CIDRS` | адреса gateway; без неї увімкнений сценарій не запуститься поза `dev`/`test`/`local` |
 | `GATEWAY_ONBOARDING_URI` | HTTP(S) адреса сервісу; локально `http://127.0.0.1:18087` |
 
 Профіль `opening-provider` вмикає транспорт адаптера. Окремо можна керувати ним
@@ -66,6 +67,20 @@ requestId та ключі; кількість паралельних викли�
 `ONBOARDING_OPENING_PROVIDER_TIMEOUT` типово `10s`, максимум `15s`, включає
 читання тіла. Відповідь обмежено 32 MiB через
 `ONBOARDING_OPENING_PROVIDER_MAX_RESPONSE_BYTES` (максимум 32 MiB).
+
+Ліміти SMS-кодів, спільні для всіх екземплярів (лічильники в PostgreSQL):
+
+| Хто | За годину | За добу | Код `429` |
+| --- | --- | --- | --- |
+| Один телефон (і не більш як 3 за хвилину) | 5 | 10 | `OTP_RATE_LIMITED` |
+| Одна адреса заявника, для IPv6 — `/64` | `ONBOARDING_OPENING_SMS_ADDRESS_PER_HOUR=10` | `ONBOARDING_OPENING_SMS_ADDRESS_PER_DAY=30` | `SMS_SENDER_LIMITED` |
+| Увесь банк | `ONBOARDING_OPENING_SMS_TOTAL_PER_HOUR=200` | `ONBOARDING_OPENING_SMS_TOTAL_PER_DAY=1000` | `SMS_TOTAL_LIMITED` |
+
+Загальний ліміт обмежує витрати під час атаки з багатьох адрес, але на цей час
+зупиняє й справжніх заявників. Тому він пише `ERROR` у журнал: налаштуйте за ним
+сповіщення, а перед рекламною кампанією підніміть значення. Повтор запиту з тим
+самим `Idempotency-Key` не рахується. Адреси зберігаються лише як HMAC. Адреса
+береться з `X-Forwarded-For` тільки від `ONBOARDING_TRUSTED_PROXY_CIDRS`.
 
 Додаткові межі: `ONBOARDING_OPENING_SESSION_LIFETIME=2h`,
 `ONBOARDING_OPENING_OTP_LIFETIME=5m`,
@@ -107,6 +122,16 @@ JSON-поля відхиляються. У кожному POST передают�
 | `START_SIGNING` / `POLL_SIGNING` | КЕП/Дія.Підпис у контексті майбутнього клієнта. Перевірити підписанта, підписи та точний список хешів файлів. |
 | `SUBMIT_REVIEW` / `POLL_REVIEW` | Прийняти підписаний знімок, виконати KYC/AML та банківський розгляд. Повернути погодження, відхилення або запит на уточнення. |
 | `OPEN_ACCOUNTS` / `POLL_ACCOUNTS` | Створити клієнта й рахунки в АБС, синхронізувати підтверджені дані з Corporate/Account та оформити доступ через погоджений процес Auth/Profile/Access. |
+
+### Ключ активації
+
+`POST activation-invitations` надсилає клієнту ключ активації його облікового запису:
+`{onboardingId, phone, loginIdentifier, activationSecret, expiresAt}` із заголовком
+`Idempotency-Key`. Відповідь — `{onboardingId, accepted: true}` лише після того, як
+система повідомлень банку прийняла повідомлення саме для цього номера. Повтор із тим
+самим ключем не надсилає друге повідомлення. Адаптер **не журналює ключ** і не показує
+його працівникам. Без налаштованого адаптера `DeliverActivation` повертає
+`ACTIVATION_DELIVERY_NOT_CONFIGURED`, і доступ не можна активувати.
 
 `Evidence` має непрозорий `proof`, телефон, ЄДРПОУ, РНОКПП підписанта,
 `documentHashes`, `expiresAt`. Для завершеного відкриття обов'язкові

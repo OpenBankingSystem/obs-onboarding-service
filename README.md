@@ -1,7 +1,7 @@
 # obs-onboarding-service
 
 Trusted bank migration of a company and selected employees from an approved
-legacy DBO snapshot. Java 25, Spring Boot 4.0.8, PostgreSQL 18, Flyway, mTLS gRPC,
+legacy DBO snapshot. Java 25, Spring Boot 4.0.11, PostgreSQL 18, Flyway, mTLS gRPC,
 Kafka, transactional outbox and durable inbox.
 
 Use SunJSSE with `X25519MLKEM768` (tested on Temurin 25.0.5.1). The [shared TLS 1.3 policy](../obs-tls/README.md) rejects classical key exchange. Before building with Maven directly, run `mvn -f ../obs-tls/pom.xml install`.
@@ -41,8 +41,9 @@ projection. It does not create accounts or grant permissions from those events.
 The communication service is absent from this workspace; its integration contract
 is documented, but message delivery needs that service and the approved channel.
 
-The bank retrieves activation secrets through the authenticated API and delivers
-them through its approved secure channel. Auth consumes the secret once during
+`DeliverActivation` sends the activation secret to the phone in the approved
+snapshot through the bank's messaging adapter, so bank staff never see it. See
+[the adapter contract](docs/account-opening.md#ключ-активації). Auth consumes the secret once during
 activation; login and MFA remain separate operations. No secret or personal data
 appears in the public lifecycle topic. Private command/reply payloads use AES-GCM
 with a distinct key for each Onboarding/participant pair.

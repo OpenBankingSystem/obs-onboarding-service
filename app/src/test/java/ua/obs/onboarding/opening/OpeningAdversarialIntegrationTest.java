@@ -57,14 +57,16 @@ class OpeningAdversarialIntegrationTest {
     static void stop() { POSTGRES.stop(); }
 
     @BeforeEach
-    void setup() {
+    void setup() { limits(new OpeningSmsLimits(1000, 1000, 1000, 1000)); }
+
+    private void limits(OpeningSmsLimits sms) {
         db.execute("TRUNCATE onboarding.opening_applications,onboarding.opening_sessions,onboarding.opening_operations,onboarding.opening_session_receipts,onboarding.opening_phone_limits,onboarding.audit_outbox CASCADE");
         byte[] encryptionKey = new byte[32];
         new SecureRandom().nextBytes(encryptionKey);
         OpeningProperties properties = new OpeningProperties(true, Base64.getEncoder().encodeToString(encryptionKey), null, null, 0, 0, null, null);
         OpeningCrypto crypto = new OpeningCrypto(properties);
         AuditTrail audit = new AuditTrail(new AuditEventFactory("obs-onboarding-service"), new AuditOutboxStore(db.getDataSource(), transactions, "onboarding"));
-        store = new OpeningStore(jdbc, transactions, crypto, properties, audit, Clock.systemUTC());
+        store = new OpeningStore(jdbc, transactions, crypto, properties, audit, Clock.systemUTC(), sms);
         bank = new AttackBank();
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
         beans.addBean("bank", bank);
@@ -73,7 +75,7 @@ class OpeningAdversarialIntegrationTest {
 
     @Test
     void changingIdempotencyKeysDoesNotPermitRepeatedSmsForOneCandidate() {
-        SessionResponse candidate = service.start(new StartSession(PHONE, EDRPOU), key());
+        SessionResponse candidate = service.start(new StartSession(PHONE, EDRPOU), key(), "198.51.100.7");
         for (int attempt = 0; attempt < 3; attempt++) {
             assertThatThrownBy(() -> store.reserve(candidate.token(), candidate.application().revision(), key(), Operation.SEND_OTP, null))
                     .isInstanceOf(OpeningException.class).hasMessage("OTP_ALREADY_SENT");
@@ -85,12 +87,59 @@ class OpeningAdversarialIntegrationTest {
     @Test
     void changingCompanyAndSessionKeysDoesNotBypassPhoneSmsQuota() {
         for (String edrpou : List.of("12345678", "87654321", "11112222")) {
-            service.start(new StartSession(PHONE, edrpou), key());
+            service.start(new StartSession(PHONE, edrpou), key(), "198.51.100.7");
         }
-        assertThatThrownBy(() -> service.start(new StartSession(PHONE, "22221111"), key()))
+        assertThatThrownBy(() -> service.start(new StartSession(PHONE, "22221111"), key(), "198.51.100.7"))
                 .isInstanceOf(OpeningException.class).hasMessage("OTP_RATE_LIMITED");
         assertThat(bank.otpSends).isEqualTo(3);
         assertThat(db.queryForObject("SELECT count(*) FROM onboarding.opening_sessions", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void oneSenderCannotReachManyPhonesAndTheBankHasATotalCap() {
+        limits(new OpeningSmsLimits(2, 3, 4, 5));
+        for (int i = 0; i < 2; i++) send(i, "2001:db8:1:2::" + i);
+        // The rest of the same IPv6 network and other phones or companies are still the same sender.
+        assertThatThrownBy(() -> send(2, "2001:db8:1:2:ffff::9")).hasMessage("SMS_SENDER_LIMITED")
+                .isInstanceOfSatisfying(OpeningException.class, refused -> assertThat(refused.status().value()).isEqualTo(429));
+        send(3, "198.51.100.1");
+        send(4, "198.51.100.2");
+        assertThatThrownBy(() -> send(5, "198.51.100.3")).hasMessage("SMS_TOTAL_LIMITED");
+        assertThat(bank.otpSends).isEqualTo(4);
+        assertThat(db.queryForObject("SELECT count(*) FROM onboarding.opening_applications", Integer.class)).isEqualTo(4);
+
+        db.update("UPDATE onboarding.opening_phone_limits SET window_start = window_start - interval '1 hour'");
+        send(6, "2001:db8:1:2::1");
+        assertThatThrownBy(() -> send(7, "2001:db8:1:2::1")).as("three a day").hasMessage("SMS_SENDER_LIMITED");
+        assertThatThrownBy(() -> send(8, "198.51.100.4")).as("five a day for everybody").hasMessage("SMS_TOTAL_LIMITED");
+        // Addresses are stored only as keyed hashes.
+        assertThat(db.queryForList("SELECT phone_index FROM onboarding.opening_phone_limits", String.class)).noneMatch(index -> index.contains("198.51") || index.contains("2001:"));
+    }
+
+    @Test
+    void parallelRequestsFromOneSenderDoNotPassTheLimit() throws Exception {
+        limits(new OpeningSmsLimits(5, 5, 1000, 1000));
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < 20; i++) {
+                int phone = i;
+                executor.submit(() -> send(phone, "198.51.100.1"));
+            }
+        }
+        assertThat(bank.otpSends).isEqualTo(5);
+    }
+
+    @Test
+    void repeatingALostRequestDoesNotCountAgain() {
+        limits(new OpeningSmsLimits(1, 1, 1, 1));
+        String key = key();
+        StartSession input = new StartSession(PHONE, EDRPOU);
+        SessionResponse first = service.start(input, key, "198.51.100.1");
+        assertThat(service.start(input, key, "198.51.100.1").token()).isEqualTo(first.token());
+        assertThat(bank.otpSends).isEqualTo(1);
+    }
+
+    private SessionResponse send(int number, String address) {
+        return service.start(new StartSession("+38067%07d".formatted(number), "%08d".formatted(10_000_000 + number)), key(), address);
     }
 
     @ParameterizedTest
@@ -160,7 +209,7 @@ class OpeningAdversarialIntegrationTest {
     }
 
     private SessionResponse prepared() {
-        SessionResponse candidate = service.start(new StartSession(PHONE, EDRPOU), key());
+        SessionResponse candidate = service.start(new StartSession(PHONE, EDRPOU), key(), "198.51.100.7");
         SessionResponse verified = service.verify(candidate.token(), new VerifySession(candidate.application().revision(), "123456"), key());
         ApplicationView selected = service.selection(verified.token(), new ChangeSelection(verified.application().revision(), "STANDARD", List.of("UAH"),
                 new Consents(true, true, true, "v1")), key());

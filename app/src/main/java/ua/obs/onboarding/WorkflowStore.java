@@ -156,6 +156,12 @@ class WorkflowStore {
         });
     }
     void receiptRead(Row row) { transaction.executeWithoutResult(tx -> audit(row,"RECEIPT_READ")); }
+    void activationDelivered(Row row) {
+        transaction.executeWithoutResult(tx -> {
+            audit(row,"ACTIVATION_DELIVERED");
+            centralAudit.success(ua.obs.onboarding.audit.AuditContext.workload(row.caller()),"ACTIVATION_DELIVERED","CREATE","ONBOARDING",row.id().toString(),null);
+        });
+    }
     boolean kafkaMode(UUID id) {
         return jdbc.sql("SELECT workflow_mode='KAFKA' FROM onboarding.workflows WHERE id=:id").param("id",id).query(Boolean.class).single();
     }

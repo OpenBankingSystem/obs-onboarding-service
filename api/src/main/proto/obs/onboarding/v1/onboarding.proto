@@ -17,6 +17,9 @@ service OnboardingService {
   rpc GetOnboarding(GetOnboardingRequest) returns (Onboarding);
   rpc BeginCompanyMigration(BeginCompanyMigrationRequest) returns (CompanyMigration);
   rpc GetCompanyMigration(GetCompanyMigrationRequest) returns (CompanyMigration);
+  // Sends the activation secret of a completed workflow to the phone in its approved snapshot,
+  // through the bank's messaging adapter. The secret is not returned.
+  rpc DeliverActivation(DeliverActivationRequest) returns (DeliverActivationResponse);
 }
 message BeginOnboardingRequest {
   string idempotency_key = 1;
@@ -34,6 +37,9 @@ message BeginOnboardingRequest {
 }
 message ResumeOnboardingRequest { string onboarding_id = 1; }
 message GetOnboardingRequest { string onboarding_id = 1; }
+// A new key sends the message again; the same key is delivered at most once.
+message DeliverActivationRequest { string idempotency_key = 1; string onboarding_id = 2; }
+message DeliverActivationResponse { string masked_phone = 1; }
 message Onboarding {
   string onboarding_id = 1;
   string user_id = 2;

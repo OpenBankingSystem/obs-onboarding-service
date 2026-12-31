@@ -53,6 +53,25 @@ class HttpOpeningProviderTest {
         assertThat(json.readValue(payload.get(), OpeningProvider.OperationRequest.class)).isEqualTo(request);
     }
 
+    @Test void sendsActivationInvitationAndRequiresAMatchingAcceptance() {
+        var invitation = new OpeningProvider.ActivationInvitation(UUID.randomUUID(), "+380501234567", "bank.user", "secret-value",
+                java.time.Instant.parse("2027-01-01T00:00:00Z"));
+        AtomicReference<UUID> answer = new AtomicReference<>(invitation.onboardingId());
+        AtomicReference<Boolean> accepted = new AtomicReference<>(true);
+        AtomicReference<String> payload = new AtomicReference<>();
+        server.createContext("/provider/activation-invitations", exchange -> {
+            payload.set(exchange.getRequestHeaders().getFirst("Idempotency-Key") + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, "application/json", json.writeValueAsBytes(new OpeningProvider.InvitationReceipt(answer.get(), accepted.get())));
+        });
+        var provider = provider(4096, Duration.ofSeconds(2));
+        assertThat(provider.deliverActivation("key-1", invitation).accepted()).isTrue();
+        assertThat(payload.get()).startsWith("key-1").contains("+380501234567", "secret-value");
+        accepted.set(false);
+        assertThatThrownBy(() -> provider.deliverActivation("key-1", invitation)).hasMessage("OPENING_PROVIDER_RESPONSE_INVALID");
+        accepted.set(true); answer.set(UUID.randomUUID());
+        assertThatThrownBy(() -> provider.deliverActivation("key-1", invitation)).hasMessage("OPENING_PROVIDER_RESPONSE_INVALID");
+    }
+
     @Test void refusesRedirectsAndDoesNotExposeBankResponseBody() {
         server.createContext("/provider/operations", exchange -> {
             exchange.getResponseHeaders().set("Location", "/private-result");

@@ -45,12 +45,12 @@ class OpeningServiceIntegrationTest {
         var properties=new OpeningProperties(true,Base64.getEncoder().encodeToString(new byte[32]),null,null,0,0,null,null);
         var crypto=new OpeningCrypto(properties);
         var audit=new AuditTrail(new AuditEventFactory("obs-onboarding-service"),new ua.obs.messaging.AuditOutboxStore(db.getDataSource(),transactions,"onboarding"));
-        store=new OpeningStore(jdbc,transactions,crypto,properties,audit,Clock.systemUTC()); bank=new FakeBank();
+        store=new OpeningStore(jdbc,transactions,crypto,properties,audit,Clock.systemUTC(), new OpeningSmsLimits(1000, 1000, 1000, 1000)); bank=new FakeBank();
         var beans=new StaticListableBeanFactory(); beans.addBean("bank",bank);
         service=new OpeningService(store,crypto,properties,beans.getBeanProvider(OpeningProvider.class));
     }
     @Test void candidateIsRedactedAndRotatedOnlyAfterVerifiedOtpAndReplayCannotStealVerifiedSession() {
-        var candidate=service.start(new StartSession(PHONE,EDRPOU),key());
+        var candidate=service.start(new StartSession(PHONE,EDRPOU),key(), "198.51.100.7");
         assertThat(candidate.application().state()).isEqualTo(State.OTP_PENDING);
         assertThat(candidate.application().questionnaire()).isNull();
         assertThatThrownBy(()->service.get(candidate.token())).isInstanceOf(OpeningException.class).hasMessage("APPLICANT_SESSION_REQUIRED");
@@ -65,10 +65,10 @@ class OpeningServiceIntegrationTest {
     }
     @Test void sameSessionStartKeyReturnsSameCandidateButStopsReplayingAfterOtpSuccess() {
         String key=key(); var input=new StartSession(PHONE,EDRPOU);
-        var one=service.start(input,key); var two=service.start(input,key);
+        var one=service.start(input,key,"198.51.100.7"); var two=service.start(input,key,"198.51.100.7");
         assertThat(two).isEqualTo(one); assertThat(bank.otpSends).isEqualTo(1);
         service.verify(one.token(),new VerifySession(one.application().revision(),"123456"),key());
-        assertThatThrownBy(()->service.start(input,key)).hasMessage("SESSION_CHALLENGE_FINISHED");
+        assertThatThrownBy(()->service.start(input,key,"198.51.100.7")).hasMessage("SESSION_CHALLENGE_FINISHED");
     }
     @Test void durableReceiptsRejectChangedPayloadAndSessionOwnerCannotReadAnotherApplication() {
         var verified=verified(PHONE,EDRPOU); String key=key();
@@ -81,7 +81,7 @@ class OpeningServiceIntegrationTest {
         assertThat(service.get(other.token()).selection()).isNull();
     }
     @Test void attemptsPersistAcrossWrongCodesAndNewCandidatesCannotResetLockout() {
-        bank.invalidOtp=true; var candidate=service.start(new StartSession(PHONE,EDRPOU),key());
+        bank.invalidOtp=true; var candidate=service.start(new StartSession(PHONE,EDRPOU),key(), "198.51.100.7");
         long revision=candidate.application().revision();
         for(int i=0;i<5;i++) {
             var failure=service.verify(candidate.token(),new VerifySession(revision,"000000"),key());
@@ -90,7 +90,7 @@ class OpeningServiceIntegrationTest {
         }
         final long sixth=revision;
         assertThatThrownBy(()->service.verify(candidate.token(),new VerifySession(sixth,"000000"),key())).hasMessage("OTP_LOCKED");
-        assertThatThrownBy(()->service.start(new StartSession(PHONE,EDRPOU),key())).hasMessage("OTP_LOCKED");
+        assertThatThrownBy(()->service.start(new StartSession(PHONE,EDRPOU),key(), "198.51.100.7")).hasMessage("OTP_LOCKED");
     }
     @Test void freshOtpResumesPendingRequestWithoutChangingItsRevisionOrProviderIdempotencyKey() {
         var verified=prepared(); bank.failIdentity=true;
@@ -123,7 +123,7 @@ class OpeningServiceIntegrationTest {
     @Test void unconfiguredBoundaryReturnsNoSyntheticOtpOrApplication() {
         bank.configured=false;
         assertThat(service.catalog().integrationConfigured()).isFalse();
-        assertThatThrownBy(()->service.start(new StartSession(PHONE,EDRPOU),key())).hasMessage("BANK_INTEGRATION_UNAVAILABLE");
+        assertThatThrownBy(()->service.start(new StartSession(PHONE,EDRPOU),key(), "198.51.100.7")).hasMessage("BANK_INTEGRATION_UNAVAILABLE");
         assertThat(db.queryForObject("SELECT count(*) FROM onboarding.opening_applications",Integer.class)).isZero();
     }
     @Test void applicantCanRemoveWrongPdfIdempotentlyWhileBankAndSignedDocumentsStayImmutable() {
@@ -144,7 +144,7 @@ class OpeningServiceIntegrationTest {
         assertThat(service.get(token).documents()).hasSize(2);
     }
     private SessionResponse verified(String phone,String edrpou) {
-        var candidate=service.start(new StartSession(phone,edrpou),key());
+        var candidate=service.start(new StartSession(phone,edrpou),key(), "198.51.100.7");
         return service.verify(candidate.token(),new VerifySession(candidate.application().revision(),"123456"),key());
     }
     private SessionResponse prepared() {

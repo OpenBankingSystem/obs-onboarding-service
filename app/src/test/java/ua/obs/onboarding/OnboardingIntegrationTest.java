@@ -1,6 +1,8 @@
 package ua.obs.onboarding;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -25,6 +27,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import ua.obs.access.api.v1.MembershipPolicy;
 import ua.obs.onboarding.api.v1.*;
+import ua.obs.onboarding.opening.OpeningProvider;
 import ua.obs.userprofile.api.v1.PersonalData;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.NONE)
@@ -53,6 +56,7 @@ class OnboardingIntegrationTest {
         p.add("obs.messaging.enabled",() -> false);
         p.add("onboarding.events.consumer-enabled",() -> false);
     }
+    @org.springframework.test.context.bean.override.mockito.MockitoBean OpeningProvider messages;
     @Autowired GrpcServerLifecycle server;
     @Autowired JdbcTemplate jdbc;
     @Autowired WorkflowStore store;
@@ -103,6 +107,42 @@ class OnboardingIntegrationTest {
                     "Юлія","Коваленко","user@example.test",CALLER,"activationSecret","personal","loginIdentifier","sourceSubjectId");
         }
         assertThat(jdbc.queryForObject("SELECT event_sequence FROM onboarding.workflows",Long.class)).isEqualTo(7);
+    }
+    @Test void activationGoesOnlyToThePhoneOfTheApprovedSnapshot() {
+        when(messages.deliverActivation(any(),any())).thenAnswer(call -> new OpeningProvider.InvitationReceipt(
+                call.<OpeningProvider.ActivationInvitation>getArgument(1).onboardingId(),true));
+        var withPhone=request("invite").toBuilder();withPhone.getPersonalBuilder().setPhoneNum("+380501234567");
+        var workflow=client(channel).beginOnboarding(withPhone.build());
+        var delivery=DeliverActivationRequest.newBuilder().setIdempotencyKey("send-1").setOnboardingId(workflow.getOnboardingId()).build();
+        var response=client(channel).deliverActivation(delivery);
+        assertThat(response.getMaskedPhone()).endsWith("4567").doesNotContain("38050");
+        client(channel).deliverActivation(delivery);
+        client(channel).deliverActivation(delivery.toBuilder().setIdempotencyKey("send-2").build());
+        var keys=org.mockito.ArgumentCaptor.forClass(String.class);
+        var sent=org.mockito.ArgumentCaptor.forClass(OpeningProvider.ActivationInvitation.class);
+        verify(messages,times(3)).deliverActivation(keys.capture(),sent.capture());
+        assertThat(sent.getAllValues()).allSatisfy(invitation -> {
+            assertThat(invitation.phone()).isEqualTo("+380501234567");
+            assertThat(invitation.activationSecret()).isEqualTo(FakeDependencies.SECRET);
+            assertThat(invitation.toString()).doesNotContain(FakeDependencies.SECRET,"1234567");
+        });
+        assertThat(keys.getAllValues().get(0)).isEqualTo(keys.getAllValues().get(1)).isNotEqualTo(keys.getAllValues().get(2));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM onboarding.audit_events WHERE operation='ACTIVATION_DELIVERED'",Long.class)).isEqualTo(3);
+
+        failure(() -> client(channel).deliverActivation(delivery.toBuilder().setIdempotencyKey("").build()),Status.Code.INVALID_ARGUMENT);
+        doThrow(new ua.obs.onboarding.opening.OpeningException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"OPENING_PROVIDER_UNAVAILABLE"))
+                .when(messages).deliverActivation(any(),any());
+        failure(() -> client(channel).deliverActivation(delivery),Status.Code.UNAVAILABLE);
+        jdbc.update("UPDATE onboarding.workflows SET activation_expires_at=now()-interval '1 second'");
+        failure(() -> client(channel).deliverActivation(delivery),Status.Code.FAILED_PRECONDITION);
+    }
+    @Test void activationIsNotDeliveredWithoutAPhoneOrBeforeCompletion() {
+        var workflow=client(channel).beginOnboarding(request("no-phone"));
+        failure(() -> client(channel).deliverActivation(DeliverActivationRequest.newBuilder().setIdempotencyKey("send").setOnboardingId(workflow.getOnboardingId()).build()),Status.Code.FAILED_PRECONDITION);
+        dependencies.failCompany=true;
+        var pending=client(channel).beginOnboarding(request("not-completed").toBuilder().setSourceSubjectId("opaque-subject-2").setLoginIdentifier("second.user").build());
+        failure(() -> client(channel).deliverActivation(DeliverActivationRequest.newBuilder().setIdempotencyKey("send").setOnboardingId(pending.getOnboardingId()).build()),Status.Code.FAILED_PRECONDITION);
+        verifyNoInteractions(messages);
     }
     @Test void resumesAfterLostRemoteReplyWithoutRepeatingSideEffect() {
         dependencies.failProfileAfterCommit.set(1);

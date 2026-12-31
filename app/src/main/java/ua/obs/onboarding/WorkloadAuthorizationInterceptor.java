@@ -26,6 +26,7 @@ final class WorkloadAuthorizationInterceptor implements ServerInterceptor {
         if (!properties.administrators().contains(caller) || !Set.of(
                 "obs.onboarding.v1.OnboardingService/BeginOnboarding", "obs.onboarding.v1.OnboardingService/ResumeOnboarding",
                 "obs.onboarding.v1.OnboardingService/GetOnboarding",
+                "obs.onboarding.v1.OnboardingService/DeliverActivation",
                 "obs.onboarding.v1.OnboardingService/BeginCompanyMigration",
                 "obs.onboarding.v1.OnboardingService/GetCompanyMigration").contains(method)) {
             var failure = Errors.failure(Status.PERMISSION_DENIED, "WORKLOAD_ACCESS_DENIED");
